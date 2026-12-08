@@ -3,6 +3,7 @@ import {providerPasswordPolicy} from './passwordPolicy.js';
 import {submissionOutcome} from './retries.js';
 import {attachmentName} from './attachmentName.js';
 import { classifySafety } from './safety.js';
+import { DELIVERY_STATUS_TYPES, ORIGINAL_HEADER_TYPES, parseDeliveryStatus, parseOriginalHeaders, type DeliveryReport } from './deliveryReport.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Config } from './config.js';
 import { AppError, sessionExpired, unavailable } from './errors.js';
@@ -118,12 +119,37 @@ export class Stalwart {
     const body=(m.textBody||[]).map((p:any)=>m.bodyValues?.[p.partId]?.value||'').join('\n');
     // HTML is transported as JSON, never executed here. The reader sanitizes before display.
     const html=(m.htmlBody||[]).map((p:any)=>m.bodyValues?.[p.partId]?.value||'').join('\n');
-    const attachments=await Promise.all((m.attachments||[]).map(async(a:any)=>{
+    const deliveryReport=await this.deliveryReport(s,m.attachments||[]);
+    const visible=(m.attachments||[]).filter((a:any)=>!(deliveryReport&&DELIVERY_STATUS_TYPES.includes(String(a.type||'').toLowerCase())));
+    const attachments=await Promise.all(visible.map(async(a:any)=>{
       const up=await this.store.addUpload(s.id,a.blobId,attachmentName(a.name,a.type),a.type||'application/octet-stream',a.size||0);
       return {id:up.id,name:up.name,type:up.type,size:up.size};
     }));
     const retry=await this.store.retries?.get(s.accountId,id);
-    return {...this.summary(m),...(retry?{deliveryRetry:this.store.retries.summary(retry)}:{}),cc:m.cc||[],bcc:m.bcc||[],bodyText:body,...(html?{bodyHtml:html}:{}),attachments};
+    return {...this.summary(m),...(retry?{deliveryRetry:this.store.retries.summary(retry)}:{}),...(deliveryReport?{deliveryReport}:{}),cc:m.cc||[],bcc:m.bcc||[],bodyText:body,...(html?{bodyHtml:html}:{}),attachments};
+  }
+  /** Bounce messages carry a machine-readable delivery-status part naming each failed recipient. */
+  private async deliveryReport(s:Session,parts:any[]):Promise<DeliveryReport|undefined>{
+    const typeOf=(p:any)=>String(p?.type||'').toLowerCase();
+    const status=parts.find(p=>DELIVERY_STATUS_TYPES.includes(typeOf(p))&&typeof p.blobId==='string');
+    if(!status)return;
+    try{
+      const recipients=parseDeliveryStatus(await this.blobText(s,status.blobId));
+      if(!recipients.length)return;
+      const original=parts.find(p=>ORIGINAL_HEADER_TYPES.includes(typeOf(p))&&typeof p.blobId==='string');
+      const headers=original?await this.blobText(s,original.blobId,16384).then(parseOriginalHeaders,()=>({})):{};
+      return {recipients,...headers};
+    }catch{return;} // A malformed or unreadable report must never block opening the message.
+  }
+  private async blobText(s:Session,blobId:string,max=65536){
+    const {access,session}=await this.context(s);
+    const url=this.safeUrl(session.downloadUrl.replace('{accountId}',encodeURIComponent(s.accountId)).replace('{blobId}',encodeURIComponent(blobId)).replace('{name}','report.txt').replace('{type}',encodeURIComponent('text/plain')));
+    const r=await this.fetcher(url,{headers:{authorization:`Bearer ${access}`},signal:timeout(10000)});
+    if(!r.ok||!r.body)throw unavailable();
+    const reader=r.body.getReader(),chunks:Uint8Array[]=[];let size=0;
+    while(size<max){const {done,value}=await reader.read();if(done)break;chunks.push(value);size+=value.length;}
+    if(size>=max)await reader.cancel().catch(()=>{});
+    return new TextDecoder().decode(Buffer.concat(chunks).subarray(0,max));
   }
   async report(s:Session,id:string){
     if(!this.config.IT_REPORT_EMAIL)throw new AppError('REPORT_UNAVAILABLE',503,'IT reporting is not configured.');
