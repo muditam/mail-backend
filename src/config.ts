@@ -5,6 +5,8 @@ const schema = z.object({
   IT_REPORT_EMAIL: z.string().email().optional(),
   SEND_RETRY_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).optional(),
   SEND_RETRY_MAX_AGE_HOURS: z.coerce.number().int().min(1).max(72).optional(),
+  SEND_RETRY_WORKER_ENABLED: z.enum(['true','false']).transform(v => v === 'true').optional(),
+  SHUTDOWN_TIMEOUT_SECONDS: z.coerce.number().int().min(1).max(300).optional(),
   SEND_RETRY_POLL_SECONDS: z.coerce.number().int().min(10).max(300).optional(),
   NODE_ENV: z.enum(['development','test','production']).default('development'),
   HOST: z.string().default('127.0.0.1'),

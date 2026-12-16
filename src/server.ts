@@ -4,20 +4,26 @@ import {configFrom} from './config.js';
 import {Store} from './store.js';
 import {Stalwart} from './stalwart.js';
 import {buildApp} from './app.js';
+import {startLifecycle} from './lifecycle.js';
 loadEnv({path:fileURLToPath(new URL('../.env',import.meta.url)),quiet:true});
 const config=configFrom(process.env),store=await Store.connect(config),stalwart=new Stalwart(config,store),app=buildApp(config,store,stalwart);
-const timer=setInterval(()=>{void store.prune().catch(error=>app.log.error({error},'MongoDB prune failed'));},15*60000);timer.unref();
-let stopping=false,active:Promise<void>|undefined;
-const tick=()=>{
- if(stopping||active)return;
- active=(async()=>{for(let n=0;n<10&&!stopping;n++){if(!await stalwart.retryOne())break;}})()
-  .catch(()=>app.log.error('Delivery retry worker failed; uncertain submissions will not be resent.'))
-  .finally(()=>{active=undefined;});
-};
-const retryTimer=setInterval(tick,(config.SEND_RETRY_POLL_SECONDS??30)*1000);retryTimer.unref();
-async function stop(){stopping=true;clearInterval(timer);clearInterval(retryTimer);await app.close();await active;await store.close();}
-process.once('SIGINT',()=>{void stop().then(()=>process.exit(0));});
-process.once('SIGTERM',()=>{void stop().then(()=>process.exit(0));});
-await app.listen({host:config.HOST,port:config.PORT});
-
-tick();
+try {
+ await app.listen({host:config.HOST,port:config.PORT});
+} catch {
+ await store.close();
+ throw new Error('Backend failed to listen. Check host and port configuration.');
+}
+const lifecycle=startLifecycle({
+ workerEnabled:config.SEND_RETRY_WORKER_ENABLED??true,
+ retryPollMs:(config.SEND_RETRY_POLL_SECONDS??30)*1000,
+ shutdownTimeoutMs:(config.SHUTDOWN_TIMEOUT_SECONDS??90)*1000,
+ retryOne:()=>stalwart.retryOne(),
+ prune:()=>store.prune(),
+ closeHttp:()=>app.close(),
+ closeStore:()=>store.close(),
+ log:app.log,
+});
+// stop() is shared across signals so cleanup cannot execute twice.
+for(const signal of ['SIGINT','SIGTERM'] as const){
+ process.on(signal,()=>{void lifecycle.stop(signal).then(clean=>process.exit(clean?0:1));});
+}
