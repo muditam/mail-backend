@@ -1,3 +1,4 @@
+import {registerHr} from './hr/routes.js';
 import {requestTimings,timed,timingSummary} from './timings.js';
 import {validateNewPassword} from './passwordPolicy.js';
 import Fastify, {type FastifyInstance, type FastifyRequest} from 'fastify';
@@ -41,6 +42,7 @@ export function buildApp(config:Config,store:Store,stalwart:Stalwart):FastifyIns
  });
  const session=async(request:FastifyRequest)=>{const sid=cookie(request);const s=sid&&await timed('session',()=>store.get(sid,detail=>request.log.info({event:'auth_session_rejected',...detail},'Session rejected')));if(!sid)request.log.info({event:'auth_session_rejected',reason:'missing_cookie'},'Session cookie missing');if(!s)throw new AppError('SESSION_EXPIRED',401,'Please sign in again.');authenticated.set(request,s);if(s.passwordChangeRequired&&!['/api/app/v1/auth/session','/api/app/v1/auth/logout','/api/app/v1/auth/password-setup'].includes(request.routeOptions.url||''))throw new AppError('PASSWORD_CHANGE_REQUIRED',403,'Set your new password before opening mail.');return s;};
  const state=async(request:FastifyRequest)=>{origin(request,config);const s=await session(request);const csrf=request.headers['x-csrf-token'];if(typeof csrf!=='string'||!await store.checkCsrf(s.id,csrf))throw new AppError('CSRF_FAILED',403,'Invalid CSRF token.');return s;};
+ registerHr(app,config,store,stalwart);
  app.get('/health',async()=>({status:'ok'}));
  app.get('/ready',async()=>{await store.ready();return {status:'ok'};});
  app.post('/api/app/v1/auth/login',async(request,reply)=>{origin(request,config);const body=parse(login,request.body);const ip=request.ip;throttle(`ip:${ip}`,20,15*60000);throttle(`account:${body.email.toLowerCase()}`,10,15*60000);const {token,accountId}=await stalwart.login(body.email,body.password);await store.onboarding.enrollIfNew(accountId,body.email);const old=cookie(request);if(old)await store.delete(old,'replaced_by_login');const s=await store.create(body.email.toLowerCase(),accountId,token);request.log.info({event:'auth_login_succeeded',accountId:s.accountId,email:s.email,sessionRef:store.sessionRef?.(s.id)},'Login succeeded');reply.header('Set-Cookie',sessionCookie(s));return {user:{email:s.email},passwordChangeRequired:!!s.passwordChangeRequired,csrfToken:s.csrf};});

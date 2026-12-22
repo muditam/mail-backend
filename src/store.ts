@@ -1,3 +1,4 @@
+import {HrProvisioning} from './hr/provisioning.js';
 import {timed} from './timings.js';
 import type {OAuthTokens} from './oauthTokens.js';
 import {Onboarding} from './onboarding.js';
@@ -16,6 +17,7 @@ type SendRow = { _id: string; sessionHash: string; payloadHash: string; createdA
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 
 export class Store {
+  readonly hr?:HrProvisioning;
   readonly retries: RetryQueue;
   readonly oauth:OAuthTokens;
   readonly onboarding: Onboarding;
@@ -26,6 +28,7 @@ export class Store {
   private revocations: Collection<any>;
 
   private constructor(private config: Config, private client: MongoClient, db: Db) {
+    if(config.HR_ENABLED)this.hr=new HrProvisioning(db,config);
     this.retries = new RetryQueue(db, config);
     this.oauth = this.retries.oauth;
     this.onboarding = new Onboarding(db);
@@ -43,6 +46,7 @@ export class Store {
       const store = new Store(config, client, client.db(config.MONGODB_DB_NAME));
       await Promise.all([
         store.retries.init(),
+        ...(store.hr?[store.hr.init()]:[]),
         store.revocations.createIndex({expireAt:1},{expireAfterSeconds:0}),
         store.sessions.createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 }),
         store.uploads.createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 }),
