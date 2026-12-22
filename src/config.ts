@@ -44,12 +44,15 @@ export function configFrom(env: NodeJS.ProcessEnv): Config {
   }
   if (c.NODE_ENV === 'production' && (new URL(c.APP_ORIGIN).protocol !== 'https:' || new URL(c.OAUTH_REDIRECT_URI).protocol !== 'https:')) throw new Error('Production URLs must be HTTPS');
   if(c.HR_ENABLED){
-    if(!c.HR_ORIGIN||!c.HR_ADMIN_ACCOUNT_IDS?.trim()||!c.HR_ALLOWED_DOMAINS?.trim()||!c.HR_MANAGEMENT_TOKEN)throw new Error('HR_ENABLED requires HR_ORIGIN, HR_ADMIN_ACCOUNT_IDS, HR_ALLOWED_DOMAINS and HR_MANAGEMENT_TOKEN');
-    const origin=new URL(c.HR_ORIGIN);
-    if(origin.pathname!=='/'||origin.search||origin.hash||origin.username||origin.password||(c.NODE_ENV==='production'&&origin.protocol!=='https:'))throw new Error('HR_ORIGIN must be an origin and use HTTPS in production');
+    if(!c.HR_ADMIN_ACCOUNT_IDS?.trim()||!c.HR_ALLOWED_DOMAINS?.trim()||!c.HR_MANAGEMENT_TOKEN)throw new Error('HR_ENABLED requires HR_ADMIN_ACCOUNT_IDS, HR_ALLOWED_DOMAINS and HR_MANAGEMENT_TOKEN');
+    if(c.HR_ORIGIN){
+      const origin=new URL(c.HR_ORIGIN);
+      if(origin.pathname!=='/'||origin.search||origin.hash||origin.username||origin.password||(c.NODE_ENV==='production'&&origin.protocol!=='https:'))throw new Error('HR_ORIGIN must be an origin and use HTTPS in production');
+    }
     if(!c.HR_ALLOWED_DOMAINS.split(',').every(d=>/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(d.trim())))throw new Error('Invalid HR domain allowlist');
     if(!c.HR_ADMIN_ACCOUNT_IDS.split(',').every(id=>/^[a-zA-Z0-9_-]+$/.test(id.trim())))throw new Error('Invalid HR account allowlist');
   }
   validateShiptrackConfig(c);
+  if(c.HR_ENABLED&&!c.HR_ORIGIN&&!c.HR_SHIPTRACK_SSO_SECRET)throw new Error('HR_ENABLED requires HR_ORIGIN for standalone access or complete ShipTrack SSO configuration');
   return c;
 }

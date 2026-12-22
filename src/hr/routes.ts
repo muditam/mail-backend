@@ -30,7 +30,16 @@ export function registerHr(
       ?.slice(cookieName.length + 1) || "";
   const cookie = (id: string, maxAge: number) =>
     `${cookieName}=${id}; Path=${prefix}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${config.NODE_ENV === "production" ? "; Secure" : ""}`;
+  const standalone = () => {
+    if (!config.HR_ORIGIN)
+      throw new AppError(
+        "HR_STANDALONE_DISABLED",
+        403,
+        "Standalone HR sign-in is disabled. Open Email Accounts in ShipTrack.",
+      );
+  };
   const origin = (r: FastifyRequest) => {
+    standalone();
     let valid = false;
     try {
       valid =
@@ -63,6 +72,7 @@ export function registerHr(
       }
       return pending;
     }
+    standalone();
     const s = await store.get(sid(r));
     if (!s || Date.now() - s.createdAt >= 3600000)
       throw new AppError(

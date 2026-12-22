@@ -1,8 +1,8 @@
 # HR provisioning API
 
-This branch adds the protected `/api/hr/v1` API and Mongo-backed provisioning worker used by the separate `hr-dashboard` frontend. No separate backend is required. Disabled by default (`HR_ENABLED=false`); enabling requires all of `HR_ORIGIN`, `HR_ADMIN_ACCOUNT_IDS`, `HR_ALLOWED_DOMAINS`, and `HR_MANAGEMENT_TOKEN`.
+This branch adds the protected `/api/hr/v1` API and Mongo-backed provisioning worker used by the separate `hr-dashboard` frontend. No separate backend is required. Disabled by default (`HR_ENABLED=false`); enabling requires `HR_ADMIN_ACCOUNT_IDS`, `HR_ALLOWED_DOMAINS`, and `HR_MANAGEMENT_TOKEN`, plus either `HR_ORIGIN` for standalone access or the complete ShipTrack SSO configuration.
 
-Use verified canonical Stalwart account IDs in the HR allowlist, not email addresses. HR users authenticate with their existing company credentials after completing webmail password setup. Production HR_ORIGIN must be an exact HTTPS origin. APP_ORIGIN remains the ordinary webmail origin. Keep the management credential only on Railway, and issue only the domain-query/get and ordinary account-query/get/create/update permissions required by the existing Stalwart 0.16 management JMAP protocol.
+Use verified canonical Stalwart account IDs in the HR allowlist, not email addresses. HR users authenticate with their existing company credentials after completing webmail password setup. When standalone access is enabled, production HR_ORIGIN must be an exact HTTPS origin. APP_ORIGIN remains the ordinary webmail origin. Keep the management credential only on Railway, and issue only the domain-query/get and ordinary account-query/get/create/update permissions required by the existing Stalwart 0.16 management JMAP protocol.
 
 Routes:
 
@@ -59,6 +59,20 @@ The account access service stores operation outcomes and suspension ownership sn
 
 ## Optional ShipTrack SSO
 
-The standalone dashboard and its login remain unchanged. ShipTrack can serve a native Email Accounts tab with an independent `permissions.manageEmailAccounts` flag. Server-to-server, 30-second, request-bound assertions use `HR_SHIPTRACK_SSO_SECRET`; `HR_SHIPTRACK_ACCOUNT_MAP` links stable platform Mongo IDs to verified canonical Stalwart IDs and company emails. Mapped IDs must also be in `HR_ADMIN_ACCOUNT_IDS`, with completed onboarding. `HR_SHIPTRACK_API_URL` identifies the actual API origin for the signed current-permission callback. HTTPS is required in production; local HTTP is restricted to loopback. Configure all three together, or omit all three. Never replace `APP_ORIGIN` or `HR_ORIGIN`.
+The standalone dashboard and its login remain unchanged. ShipTrack can serve a native Email Accounts tab with an independent `permissions.manageEmailAccounts` flag. Server-to-server, 30-second, request-bound assertions use `HR_SHIPTRACK_SSO_SECRET`; `HR_SHIPTRACK_ACCOUNT_MAP` links stable platform Mongo IDs to verified canonical Stalwart IDs and company emails. Mapped IDs must also be in `HR_ADMIN_ACCOUNT_IDS`, with completed onboarding. `HR_SHIPTRACK_API_URL` identifies the actual API origin for the signed current-permission callback. HTTPS is required in production; local HTTP is restricted to loopback. Configure all three together, or omit all three. Keep `APP_ORIGIN` pointing at webmail. Set `HR_ORIGIN` only when standalone HR access is desired.
 
 Each request and each queued creation verifies current platform permission; a callback outage prevents new dispatches. Platform source IDs are retained on creation batches/rows and SSO authorization audit records. Previously dispatched operations cannot be cancelled by revoking access. No platform cookies/passwords or Stalwart management credentials pass through the browser bridge. Signing out of ShipTrack does not affect an independent standalone HR login. Full local and deployment instructions are in ShipTrack `docs/EMAIL-ACCOUNTS.md`.
+
+## ShipTrack-only deployment
+
+A standalone dashboard deployment is not required. With `HR_ENABLED=true`, omit `HR_ORIGIN` entirely and configure all three SSO variables together:
+
+```ini
+HR_SHIPTRACK_SSO_SECRET=<same-dedicated-secret-as-ShipTrack>
+HR_SHIPTRACK_API_URL=https://shiptrack-api.60brands.com
+HR_SHIPTRACK_ACCOUNT_MAP={"507f1f77bcf86cd799439011":{"accountId":"verified-stalwart-id","email":"hr@muditam.in"}}
+```
+
+Replace the example identities with verified real values. Retain `HR_ADMIN_ACCOUNT_IDS`, `HR_ALLOWED_DOMAINS`, `HR_MANAGEMENT_TOKEN`, and existing production database, encryption key and webmail `APP_ORIGIN` values. ShipTrack's backend still needs `HR_EMAIL_BACKEND_URL` and the matching `HR_EMAIL_SSO_SECRET`.
+
+When `HR_ORIGIN` is absent, direct HR password login and cookie-based HR reads/writes return `HR_STANDALONE_DISABLED`, including sessions issued before standalone access was disabled. Authenticated ShipTrack requests still require request-bound assertions, the canonical identity mapping, HR allowlists, completed webmail setup and the live platform authorization callback. Startup rejects incomplete or invalid SSO configuration and rejects enabled HR with neither access method. Webmail and IT-managed protections are unchanged. Restore a valid `HR_ORIGIN` later to enable the existing standalone dashboard again; its files are retained.
