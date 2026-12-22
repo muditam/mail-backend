@@ -1931,12 +1931,14 @@ test("provider disables only sign-in/sending and re-enables using narrow permiss
   }
 });
 
-test("ShipTrack SSO uses mapped canonical identity and leaves standalone login intact", async (t) => {
+for (const standaloneEnabled of [true, false]) {
+test(`ShipTrack SSO uses mapped canonical identity with standalone login ${standaloneEnabled ? "enabled" : "disabled"}`, async (t) => {
   const x = await fixture();
   const { SignJWT } = await import("jose");
   const { createHash } = await import("node:crypto");
   const { validateShiptrackConfig } = await import("../src/hr/shiptrackSso.js");
   const sub = "507f1f77bcf86cd799439011";
+  if (!standaloneEnabled) delete x.config.HR_ORIGIN;
   x.config.HR_SHIPTRACK_SSO_SECRET = "test-email-sso-secret-at-least-32-bytes";
   x.config.HR_SHIPTRACK_API_URL = "https://shiptrack.example.test";
   x.config.HR_SHIPTRACK_ACCOUNT_MAP = JSON.stringify({ [sub]: { accountId: "hr-owner", email: "hr@example.test" } });
@@ -1981,14 +1983,35 @@ test("ShipTrack SSO uses mapped canonical identity and leaves standalone login i
     assert.equal((await x.hr.batch(preview.json()._id, "hr-owner")).rows[0]!.state, "failed");
     token = await assertion(sessionPath);
     assert.equal((await app.inject({ url: sessionPath, headers: { authorization: "Bearer " + token } })).statusCode, 403);
-    const standalone = await app.inject({ method: "POST", url: "/api/hr/v1/auth/login", headers: { origin: x.config.HR_ORIGIN! }, payload: { email: "hr@example.test", password: "standalone-password" } });
-    assert.equal(standalone.statusCode, 200);
-    assert.equal(loginCalls, 1);
-    assert.ok(String(standalone.headers["set-cookie"]).startsWith("hr_sid="));
+    const standalone = await app.inject({ method: "POST", url: "/api/hr/v1/auth/login", headers: { origin: x.config.HR_ORIGIN || "https://shiptrack.example.test" }, payload: { email: "hr@example.test", password: "standalone-password" } });
+    if (standaloneEnabled) {
+      assert.equal(standalone.statusCode, 200);
+      assert.equal(loginCalls, 1);
+      assert.ok(String(standalone.headers["set-cookie"]).startsWith("hr_sid="));
+    } else {
+      assert.equal(standalone.statusCode, 403);
+      assert.equal(standalone.json().error.code, "HR_STANDALONE_DISABLED");
+      assert.equal(standalone.headers["set-cookie"], undefined);
+      assert.equal(loginCalls, 0);
+      const old = await store.create("hr@example.test", "hr-owner", { access_token: "old-standalone-test", expires_at: Date.now() + 3600000 });
+      const headers = { cookie: "hr_sid=" + old.id };
+      for (const url of [sessionPath, "/api/hr/v1/employees"]) {
+        const blocked = await app.inject({ url, headers });
+        assert.equal(blocked.statusCode, 403);
+        assert.equal(blocked.json().error.code, "HR_STANDALONE_DISABLED");
+      }
+      const blocked = await app.inject({ method: "POST", url: path, headers: { ...headers, origin: "https://shiptrack.example.test", "x-csrf-token": old.csrf }, payload });
+      assert.equal(blocked.statusCode, 403);
+      assert.equal(blocked.json().error.code, "HR_STANDALONE_DISABLED");
+      assert.equal((await app.inject({ url: sessionPath, headers: { ...headers, authorization: "Bearer invalid" } })).json().error.code, "HR_FORBIDDEN");
+      assert.equal((await app.inject({ url: "/ready" })).statusCode, 200);
+    }
     const events = await x.hr.auditLog();
     assert.ok(events.some(e => e.platformSubject === sub && e.actorId === "hr-owner"));
   } finally { await app.close(); await store.close(); await x.close(); }
 });
+
+}
 
 test("ShipTrack SSO config rejects ambiguous identities and mappings outside existing HR allowlists", async () => {
   const { validateShiptrackConfig } = await import("../src/hr/shiptrackSso.js");
